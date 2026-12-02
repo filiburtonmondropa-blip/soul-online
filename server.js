@@ -21,7 +21,7 @@ const rooms = new Map();
 
 function push(r) {
   for (const p of r.players) if (p.sid) io.to(p.sid).emit('state', E.view(r, p.id));
-  r.toast = null; r.cast = null; r.flip = null; E.watch(r);
+  r.toast = null; r.cast = null; r.flip = null; r.burst = null; E.watch(r);
 }
 function code() {
   const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -65,7 +65,7 @@ io.on('connection', sock => {
   act('pass', (r, pid) => E.passAct(r, pid));
   act('take', (r, pid) => E.take(r, pid));
   act('soul', (r, pid) => E.soulAct(r, pid));
-  act('mirror', (r, pid) => E.mirrorAct(r, pid));
+  act('mirror', (r, pid, d) => E.mirrorAct(r, pid, d.color));
   act('legend', (r, pid) => E.legendAct(r, pid));
   sock.on('leave', () => { const r = rooms.get(sock.data && sock.data.code); if (r) drop(r, sock.data.pid, true); });
   sock.on('disconnect', () => { const r = rooms.get(sock.data && sock.data.code); if (r) drop(r, sock.data.pid, false); });

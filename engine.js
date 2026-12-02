@@ -34,7 +34,7 @@ function buildLegend() {
 
 function newRoom(code) {
   return { code, players: [], phase: 'lobby', target: 200, round: 0, deck: [], discard: [], cur: 0, dir: 1,
-    color: null, drawnId: null, pending: null, soul: null, poison: null, legend: [], cast: null, flip: null, msg: '', toast: null, result: null, notify() {} };
+    color: null, drawnId: null, pending: null, soul: null, poison: null, legend: [], cast: null, flip: null, burst: null, msg: '', toast: null, result: null, notify() {} };
 }
 const N = r => r.players.length;
 const idx = (r, pid) => r.players.findIndex(p => p.id === pid);
@@ -73,7 +73,7 @@ function openSoul(r, i) {
 
 /* ---- Partida ---- */
 function startRound(r) {
-  r.round++; r.phase = 'play'; r.dir = 1; r.drawnId = null; r.pending = null; r.poison = null; r.cast = null; r.flip = null; r.result = null; clearSoul(r);
+  r.round++; r.phase = 'play'; r.dir = 1; r.drawnId = null; r.pending = null; r.poison = null; r.cast = null; r.flip = null; r.burst = null; r.result = null; clearSoul(r);
   r.deck = shuffle(buildDeck()); r.discard = [];
   r.players.forEach(p => { p.hand = []; p.called = false; });
   for (let i = 0; i < 7; i++) r.players.forEach(p => p.hand.push(r.deck.pop()));
@@ -187,6 +187,7 @@ function play(r, pid, id, color, num) {
     case 'poison': r.poison = { color: r.color, by: i, target: nx(r, i) }; toast(r, '¡Veneno!'); r.msg += ` ☠ ${r.players[r.poison.target].name} robará 2 al empezar cada turno mientras el color siga siendo ${NAMES[r.color]}.`; r.cur = nx(r, i); break;
     case 'burst': {
       const dump = p.hand.filter(c => c.c === color); p.hand = p.hand.filter(c => c.c !== color); r.discard.push(...dump);
+      r.burst = { id: ++uid, by: p.name, pi: i, color, cards: dump.map(c => ({ id: c.id, c: c.c, v: c.v })) };
       p.skip = true; toast(r, '¡Ráfaga!'); r.msg += ` Tira ${dump.length} cartas de color ${NAMES[color]} y perderá su siguiente turno.`;
       if (!p.hand.length) { if (!endRound(r, i)) enter(r); return null; }
       oneCard(r, i); r.cur = nx(r, i); break;
@@ -225,17 +226,20 @@ function take(r, pid) {
   if (!P.poison) { r.cur = nx(r, r.cur); enter(r); }
   return null;
 }
-function mirrorAct(r, pid) {
+function mirrorAct(r, pid, color) {
   const v = idx(r, pid);
   if (r.phase !== 'play' || v !== r.cur || !r.pending) return 'No hay nada que devolver.';
   const p = r.players[v], card = p.hand.find(isMirror), P = r.pending;
   if (!card) return 'No tienes el Caballero del Espejo.';
+  if (!SUITS.includes(color)) return 'Elige un color.';
   p.hand.splice(p.hand.indexOf(card), 1); r.discard.push(card);
-  toast(r, '¡Espejo!'); cast(r, p.name, card, `El efecto vuelve contra ${r.players[P.att].name}: roba ${P.total}.`);
+  r.color = color;
+  if (r.poison && !P.poison && r.poison.color !== color) { r.poison = null; toast(r, '¡Veneno roto!'); }
+  toast(r, '¡Espejo!'); cast(r, p.name, card, `El efecto vuelve contra ${r.players[P.att].name}: roba ${P.total}. El color cambia a ${NAMES[color]}.`);
   if (!p.hand.length) { if (!endRound(r, v)) enter(r); return null; }
   r.pending = null; give(r, P.att, P.total);
-  if (P.poison) { r.poison = { color: r.poison.color, by: v, target: P.att }; toast(r, '¡Veneno devuelto!'); }
-  say(r, `${p.name} invoca al Caballero del Espejo: ${r.players[P.att].name} roba ${P.total}.`);
+  if (P.poison) { r.poison = { color, by: v, target: P.att }; toast(r, '¡Veneno devuelto!'); }
+  say(r, `${p.name} invoca al Caballero del Espejo: ${r.players[P.att].name} roba ${P.total} y el color cambia a ${NAMES[color]}.`);
   oneCard(r, v); r.cur = nx(r, v); enter(r); return null;
 }
 function legendAct(r, pid) {
@@ -304,7 +308,7 @@ function view(r, pid) {
     deck: r.deck.length, discard: r.discard.slice(-4), color: r.color, dir: r.dir, cur: rel(r.cur),
     drawnId: myTurn ? r.drawnId : null, pending: r.pending ? r.pending.total : 0,
     legend: r.legend.length, canTake: r.phase === 'play' && p0.hand.length === 1 && p0.called && !p0.hand.some(isLegend) && r.legend.length > 0,
-    canMirror: !!(myTurn && r.pending && p0.hand.some(isMirror)), cast: r.cast, flip: r.flip,
+    canMirror: !!(myTurn && r.pending && p0.hand.some(isMirror)), cast: r.cast, flip: r.flip, burst: r.burst && { ...r.burst, mine: r.burst.pi === me },
     soul: r.soul ? rel(r.soul.idx) : null, msg: r.msg, toast: r.toast, result: r.result && { ...r.result, mine: r.result.wi === me },
   };
 }

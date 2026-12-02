@@ -5,7 +5,7 @@ const key=c=>(c.c==='wild'||c.c==='mirror')?c.v:`${c.c}_${c.v}`;
 const label=c=>(c.c==='wild'||c.c==='mirror')?VAL[c.v]:`${VAL[c.v]||c.v} ${COLOR_ES[c.c].toLowerCase()}`;
 const rot=c=>((c.id*37)%14)-7;
 const sfx=(n,a)=>{try{SFX[n](a);}catch(e){}};
-const sock=io();let ST=null,ME=null,PK=null,seen=new Set(),lastToast=0,lastTop=null,lastRound=0,lastCast=0,lastFlip=0,NC=false;
+const sock=io();let ST=null,ME=null,PK=null,seen=new Set(),lastToast=0,lastTop=null,lastRound=0,lastCast=0,lastFlip=0,lastBurst=0,BURSTING=false,RT=0,NC=false;
 try{ME=JSON.parse(sessionStorage.getItem('soul-me'));}catch(e){}
 const err=r=>{if(r&&r.error)$('msg').textContent=r.error;};
 function showPanel(h,k){$('panel').innerHTML=h;$('overlay').hidden=false;PK=k;}
@@ -57,10 +57,32 @@ function showCast(c,ms){
   const el=$('cast');el.innerHTML=`<p>${c.by} lanza</p><div class="card k-${key(c.card)}"></div><h3>${label(c.card)}</h3><p>${c.text||''}</p>`;
   el.hidden=false;sfx('legend');clearTimeout(castT);castT=setTimeout(()=>{el.hidden=true;},ms||2800);
 }
+function drawHand(list,s,myTurn){
+  const H=$('hand');H.className=myTurn?'live':'';
+  H.innerHTML=list.map((c,i)=>`<button class="card k-${key(c)} ${seen.has(c.id)?'':'new'} ${myTurn?(s.playable.includes(c.id)?'ok':'no'):''}" data-id="${c.id}" style="--i:${i}" aria-label="${label(c)}"></button>`).join('');
+  list.forEach(c=>seen.add(c.id));
+  const f=H.firstElementChild,cw=f?f.offsetWidth:60,n=list.length,W=$('handWrap').clientWidth-32;
+  let step=n>1?(W-cw)/(n-1):cw;step=Math.max(Math.min(step,cw*1.06),cw*.32);H.style.setProperty('--ov',(step-cw)+'px');
+}
+const idle=()=>$('cast').hidden&&$('flip').hidden&&!BURSTING;
+function whenIdle(fn){clearTimeout(RT);let n=0;(function w(){if(idle()||n++>30)fn();else RT=setTimeout(w,250);})();}
+async function runBurst(b){
+  const wt=ms=>new Promise(r=>setTimeout(r,ms)),s0=ST;
+  try{
+    const prev=s0.discard.slice(0,Math.max(0,s0.discard.length-b.cards.length));
+    for(let k=0;k<b.cards.length;k++){
+      const pile=[...prev,...b.cards.slice(0,k+1)].slice(-4);
+      $('discard').innerHTML=pile.map((c,i)=>`<div class="card k-${key(c)} ${i===pile.length-1?'drop':''}" style="transform:rotate(${rot(c)}deg)"></div>`).join('');
+      if(b.mine)drawHand([...b.cards.slice(k+1),...s0.hand],{playable:[]},false);
+      sfx('card');await wt(300);
+    }
+  }finally{BURSTING=false;if(ST)render();}
+}
 function render(){
   const s=ST;if(!s)return;
   if(s.phase==='lobby')return lobby(s);
-  if(s.phase==='between')result(s);else if(PK==='lobby'||PK==='result'||PK==='home')hidePanel();
+  if(s.burst&&s.burst.id!==lastBurst){lastBurst=s.burst.id;BURSTING=true;const b=s.burst;setTimeout(()=>runBurst(b),s.cast?1900:100);setTimeout(()=>{if(BURSTING){BURSTING=false;if(ST)render();}},9000);}
+  if(s.phase==='between')whenIdle(()=>{if(ST&&ST.phase==='between')result(ST);});else if(PK==='lobby'||PK==='result'||PK==='home')hidePanel();
   $('opps').innerHTML=s.players.slice(1).map((p,k)=>{const i=k+1;
     return `<div class="opp ${s.cur===i&&s.phase==='play'?'active':''} ${p.venom?'venom':''}" style="${p.online?'':'opacity:.45'}"><span class="oname">${p.name}</span>
     <div class="ofan">${'<i class="mini k-back"></i>'.repeat(Math.max(0,Math.min(p.count,6)-(p.leg?1:0)))}${p.leg?'<i class="mini k-legend leg"></i>':''}</div><span class="ocount">${p.count}</span>${p.venom?'<span class="venomtag vb">☠ Veneno</span>':''}</div>`;}).join('');
@@ -71,17 +93,13 @@ function render(){
   L.innerHTML=`<div class="card k-legend"></div><div class="card k-legend"></div><span class="dcount">${s.legend}</span>`;
   $('myVenom').hidden=!s.players[0].venom;
   const top=s.discard[s.discard.length-1],isNew=top&&top.id!==lastTop;
-  $('discard').innerHTML=s.discard.map((c,i)=>`<div class="card k-${key(c)} ${i===s.discard.length-1&&isNew?'drop':''}" style="transform:rotate(${rot(c)}deg)"></div>`).join('');
+  if(!BURSTING)$('discard').innerHTML=s.discard.map((c,i)=>`<div class="card k-${key(c)} ${i===s.discard.length-1&&isNew?'drop':''}" style="transform:rotate(${rot(c)}deg)"></div>`).join('');
   if(top&&isNew){if(lastTop)sfx('play',top);lastTop=top.id;}
   const gv={red:'var(--c-red)',blue:'var(--c-blue)',green:'var(--c-green)',yellow:'var(--c-yellow)'}[s.color]||'#555';
   $('status').innerHTML=`<span class="gem" style="--g:${gv}"></span><span class="gemname">${s.color?COLOR_ES[s.color]:''}</span><span class="dir ${s.dir<0?'ccw':''}">${s.dir>0?'↻':'↺'}</span>`;
-  const H=$('hand');H.className=myTurn?'live':'';
-  H.innerHTML=s.hand.map((c,i)=>`<button class="card k-${key(c)} ${seen.has(c.id)?'':'new'} ${myTurn?(s.playable.includes(c.id)?'ok':'no'):''}" data-id="${c.id}" style="--i:${i}" aria-label="${label(c)}"></button>`).join('');
-  s.hand.forEach(c=>seen.add(c.id));
-  const f=H.firstElementChild,cw=f?f.offsetWidth:60,n=s.hand.length,W=$('handWrap').clientWidth-32;
-  let step=n>1?(W-cw)/(n-1):cw;step=Math.max(Math.min(step,cw*1.06),cw*.32);H.style.setProperty('--ov',(step-cw)+'px');
+  if(!BURSTING)drawHand(s.hand,s,myTurn);
   const pb=$('passBtn');pb.hidden=!(myTurn&&(s.pending||s.drawnId));pb.textContent=s.pending?`Robar ${s.pending}`:'Pasar';
-  let mb=$('mirBtn');if(!mb){mb=document.createElement('button');mb.id='mirBtn';mb.className='btn';mb.textContent='Espejo';mb.onclick=()=>sock.emit('mirror',{},err);$('bar').insertBefore(mb,$('soulBtn'));}
+  let mb=$('mirBtn');if(!mb){mb=document.createElement('button');mb.id='mirBtn';mb.className='btn';mb.textContent='Espejo';mb.onclick=()=>pickColor(col=>sock.emit('mirror',{color:col},err));$('bar').insertBefore(mb,$('soulBtn'));}
   mb.hidden=!s.canMirror;
   const sb=$('soulBtn');sb.className='btn';
   if(s.soul>0){sb.classList.add('catch');sb.textContent='¡Atrapar!';}else{sb.textContent='¡Soul!';if(s.soul===0)sb.classList.add('urge');}
