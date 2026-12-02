@@ -14,9 +14,11 @@ const MEL=[];FORM.forEach((k,p)=>{let pos=p*12;PH[k].forEach(([deg,d])=>{MEL[pos
 function audioInit(){
   if(AU.ctx){if(AU.ctx.state==='suspended')AU.ctx.resume();return;}
   const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
-  const c=AU.ctx=new C();
-  AU.master=c.createGain();AU.master.gain.value=.9;AU.master.connect(c.destination);
-  const len=Math.floor(c.sampleRate*2.4),ir=c.createBuffer(2,len,c.sampleRate);
+  let c;try{c=AU.ctx=new C({latencyHint:'playback'});}catch(e){c=AU.ctx=new C();}
+  AU.master=c.createGain();AU.master.gain.value=.8;
+  const lim=c.createDynamicsCompressor();lim.threshold.value=-14;lim.knee.value=10;lim.ratio.value=8;lim.attack.value=.003;lim.release.value=.25;
+  AU.master.connect(lim);lim.connect(c.destination);
+  const len=Math.floor(c.sampleRate*1.6),ir=c.createBuffer(2,len,c.sampleRate);
   for(let ch=0;ch<2;ch++){const d=ir.getChannelData(ch);for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2.6);}
   AU.rev=c.createConvolver();AU.rev.buffer=ir;const rg=c.createGain();rg.gain.value=.5;AU.rev.connect(rg);rg.connect(AU.master);
   AU.mus=c.createGain();AU.mus.gain.value=AU.musicOn?.26:0;AU.mus.connect(AU.master);
@@ -29,7 +31,7 @@ function audioInit(){
   const lp=c.createBiquadFilter();lp.type='lowpass';lp.frequency.value=420;
   const dg=c.createGain();dg.gain.value=.13;lp.connect(dg);dg.connect(AU.mus);
   [[73.42,.5],[110,.35],[146.83,.18]].forEach(([f,v])=>{const o=c.createOscillator();o.type='sawtooth';o.frequency.value=f;o.detune.value=(Math.random()-.5)*8;const g=c.createGain();g.gain.value=v;o.connect(g);g.connect(lp);o.start();});
-  AU.next=c.currentTime+.3;AU.timer=setInterval(musicTick,100);
+  AU.next=c.currentTime+.3;AU.timer=setInterval(musicTick,80);
 }
 function setMusic(on){AU.musicOn=on;saveAudio();if(AU.ctx)AU.mus.gain.setTargetAtTime(on?.26:0,AU.ctx.currentTime,.15);$('musicBtn').classList.toggle('off',!on);$('musicBtn').setAttribute('aria-pressed',String(on));}
 function setSfx(on){AU.sfxOn=on;saveAudio();if(AU.ctx)AU.fx.gain.setTargetAtTime(on?.9:0,AU.ctx.currentTime,.05);}
@@ -86,11 +88,24 @@ function drum(t,main){
 function musicTick(){
   const c=AU.ctx;if(!c||c.state!=='running')return;
   if(!AU.musicOn){AU.next=c.currentTime+.2;return;}
-  while(AU.next<c.currentTime+.5){
+  musicSync();
+  while(AU.next<c.currentTime+1.2){
     musicStep(AU.step,AU.next);AU.next+=EIGHTH;AU.step++;
     if(AU.step>=96){AU.step=0;AU.loop++;}
   }
 }
+// Si la página se trabó (o estuvo en segundo plano) y el reloj se adelantó, salta las notas perdidas en vez de tocarlas todas juntas
+function musicSync(){
+  const c=AU.ctx;if(AU.next>=c.currentTime-.05)return;
+  const miss=Math.ceil((c.currentTime+.15-AU.next)/EIGHTH);
+  AU.next+=miss*EIGHTH;AU.step+=miss;
+  while(AU.step>=96){AU.step-=96;AU.loop++;}
+}
+document.addEventListener('visibilitychange',()=>{
+  const c=AU.ctx;if(!c)return;
+  if(document.hidden){if(c.state==='running')c.suspend().catch(()=>{});}
+  else{c.resume().then(()=>{AU.next=c.currentTime+.2;}).catch(()=>{});}
+});
 function musicStep(s,t){
   const e=s%6,root=ROOTS[Math.floor(s/12)],odd=AU.loop%2===1,m=MEL[s];
   if(m){const f=midiF(62+degSemi(m.deg)),d=m.d*EIGHTH;if(odd)flute(f,t,d*.95,.5);else pluck(f,t,Math.max(d*1.5,.5),.55);}
