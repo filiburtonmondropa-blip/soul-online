@@ -21,7 +21,7 @@ const rooms = new Map();
 
 function push(r) {
   for (const p of r.players) if (p.sid) io.to(p.sid).emit('state', E.view(r, p.id));
-  r.toast = null; r.cast = null; E.watch(r);
+  r.toast = null; r.cast = null; r.flip = null; E.watch(r);
 }
 function code() {
   const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';

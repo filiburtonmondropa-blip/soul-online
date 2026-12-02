@@ -5,7 +5,7 @@ const key=c=>(c.c==='wild'||c.c==='mirror')?c.v:`${c.c}_${c.v}`;
 const label=c=>(c.c==='wild'||c.c==='mirror')?VAL[c.v]:`${VAL[c.v]||c.v} ${COLOR_ES[c.c].toLowerCase()}`;
 const rot=c=>((c.id*37)%14)-7;
 const sfx=(n,a)=>{try{SFX[n](a);}catch(e){}};
-const sock=io();let ST=null,ME=null,PK=null,seen=new Set(),lastToast=0,lastTop=null,lastRound=0,lastCast=0;
+const sock=io();let ST=null,ME=null,PK=null,seen=new Set(),lastToast=0,lastTop=null,lastRound=0,lastCast=0,lastFlip=0,NC=false;
 try{ME=JSON.parse(sessionStorage.getItem('soul-me'));}catch(e){}
 const err=r=>{if(r&&r.error)$('msg').textContent=r.error;};
 function showPanel(h,k){$('panel').innerHTML=h;$('overlay').hidden=false;PK=k;}
@@ -53,9 +53,9 @@ function pickNum(cb){
   document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{sfx('pick');hidePanel();cb(+b.dataset.n);});
 }
 let castT=0;
-function showCast(c){
+function showCast(c,ms){
   const el=$('cast');el.innerHTML=`<p>${c.by} lanza</p><div class="card k-${key(c.card)}"></div><h3>${label(c.card)}</h3><p>${c.text||''}</p>`;
-  el.hidden=false;sfx('legend');clearTimeout(castT);castT=setTimeout(()=>{el.hidden=true;},2800);
+  el.hidden=false;sfx('legend');clearTimeout(castT);castT=setTimeout(()=>{el.hidden=true;},ms||2800);
 }
 function render(){
   const s=ST;if(!s)return;
@@ -87,17 +87,21 @@ function render(){
   if(s.soul>0){sb.classList.add('catch');sb.textContent='¡Atrapar!';}else{sb.textContent='¡Soul!';if(s.soul===0)sb.classList.add('urge');}
   const me=s.players[0],cur=s.players[s.cur];
   $('msg').textContent=s.msg+(myTurn&&!s.msg.includes('Tu turno')?' — Tu turno.':!myTurn&&s.phase==='play'?` — Turno de ${cur.name}.`:'');
-  if(s.cast&&s.cast.id!==lastCast){lastCast=s.cast.id;showCast(s.cast);}
+  if(s.cast&&s.cast.id!==lastCast){lastCast=s.cast.id;showCast(s.cast,s.flip?1800:2800);}
+  if(s.flip&&s.flip.id!==lastFlip){lastFlip=s.flip.id;const f=s.flip;setTimeout(()=>runFlip(f),s.cast?1900:0);}
   if(s.toast&&s.toast.id!==lastToast){lastToast=s.toast.id;toast(s.toast.text);}
 }
 
-$('hand').addEventListener('click',e=>{
-  const b=e.target.closest('.card');if(!b||!ST)return;
-  const id=+b.dataset.id,c=ST.hand.find(x=>x.id===id);
+function tryPlay(c,b){
+  const id=c.id;
   if(c.c==='mirror'){$('msg').textContent='El Caballero del Espejo solo responde cuando te lanzan un +2, un +4 o el Veneno.';return;}
   if(!ST.playable.includes(id)){b.classList.remove('shake');void b.offsetWidth;b.classList.add('shake');sfx('deny');return;}
   if(c.v==='wheel')pickColor(col=>pickNum(num=>sock.emit('play',{id,color:col,num},err)));
   else if(c.c==='wild')pickColor(col=>sock.emit('play',{id,color:col},err));else sock.emit('play',{id},err);
+}
+$('hand').addEventListener('click',e=>{
+  if(NC||!ST)return;const b=e.target.closest('.card');if(!b)return;
+  const c=ST.hand.find(x=>x.id===+b.dataset.id);if(c)tryPlay(c,b);
 });
 $('legend').addEventListener('click',()=>{if(ST&&ST.canTake)sock.emit('legend',{},err);else $('msg').textContent=ST&&ST.legend?'Pila legendaria: canta ¡Soul! con una sola carta y toca aquí para tomar una.':'Ya no quedan cartas legendarias.';});
 $('deck').addEventListener('click',()=>sock.emit('draw',{},err));
@@ -113,3 +117,62 @@ sock.on('state',s=>{ST=s;render();});
 sock.on('connect',()=>{if(ME)sock.emit('rejoin',ME,r=>{if(r.error){ME=null;sessionStorage.removeItem('soul-me');home(r.error);}});else home();});
 $('musicBtn').classList.toggle('off',!AU.musicOn);
 window.addEventListener('resize',()=>{if(ST&&ST.phase==='play')render();});
+
+/* ===== Efectos: volteo de la Ruleta, arrastrar y soltar, ver efecto con pulsación larga ===== */
+async function runFlip(f){
+  const el=$('flip'),wt=ms=>new Promise(r=>setTimeout(r,ms));el.hidden=false;
+  try{for(let k=0;k<f.list.length;k++){
+    const x=f.list[k],last=k===f.list.length-1;
+    el.innerHTML=`<p class="fbet">${f.by} apuesta al <b>${COLOR_ES[f.color].toLowerCase()}</b> y al <b>${f.num}</b></p><div class="fw"><div class="fc"><div class="card k-back"></div><div class="card k-${key(x)}"></div></div></div><p class="fres">&nbsp;</p>`;
+    await wt(k?500:950);el.querySelector('.fc').classList.add('go');sfx('card');await wt(1000);
+    const r=el.querySelector('.fres');
+    if(!last){r.className='fres bad';r.textContent='Comodín: se devuelve';await wt(1100);continue;}
+    r.className='fres '+(f.res==='miss'?'bad':'ok');
+    r.textContent=f.res==='both'?'¡Color y número!':f.res==='color'?'¡Color!':f.res==='num'?'¡Número!':`¡Fallo! +${f.nf}`;await wt(1500);
+  }}finally{el.hidden=true;}
+}
+let DR=null;
+const dropOK=y=>y<$('handWrap').getBoundingClientRect().top-12;
+function endDrag(d){if(d.g)d.g.remove();d.b.classList.remove('lifted');document.body.classList.remove('dragging');$('discard').classList.remove('over');}
+$('hand').addEventListener('pointerdown',e=>{
+  if(e.button>0||!ST)return;const b=e.target.closest('.card');if(!b||!ST.playable.includes(+b.dataset.id))return;
+  DR={b,card:ST.hand.find(c=>c.id===+b.dataset.id),id:e.pointerId,sx:e.clientX,sy:e.clientY,on:false,g:null,w:b.getBoundingClientRect().width};
+});
+window.addEventListener('pointermove',e=>{
+  if(!DR||e.pointerId!==DR.id)return;
+  const dx=e.clientX-DR.sx,dy=e.clientY-DR.sy;
+  if(!DR.on){
+    if(Math.hypot(dx,dy)<12)return;
+    const g=document.createElement('div');g.className='card ghost k-'+key(DR.card);g.style.width=DR.w+'px';
+    document.body.appendChild(g);DR.g=g;DR.on=true;DR.b.classList.add('lifted');document.body.classList.add('dragging');
+  }
+  DR.g.style.left=(e.clientX-DR.w/2)+'px';DR.g.style.top=(e.clientY-DR.w/.68*.62)+'px';
+  DR.g.style.setProperty('--rot',Math.max(-14,Math.min(14,dx/14))+'deg');
+  $('discard').classList.toggle('over',dropOK(e.clientY));
+});
+window.addEventListener('pointerup',e=>{
+  if(!DR||e.pointerId!==DR.id)return;const d=DR;DR=null;
+  if(!d.on)return;
+  endDrag(d);NC=true;setTimeout(()=>{NC=false;},80);
+  if(dropOK(e.clientY))tryPlay(d.card,d.b);else sfx('deny');
+});
+window.addEventListener('pointercancel',e=>{if(DR&&e.pointerId===DR.id){const d=DR;DR=null;if(d.on)endDrag(d);}});
+
+const EFX={
+  skip:'El siguiente jugador pierde el turno.',reverse:'Cambia el sentido. Con dos jugadores funciona como Salto.',draw2:'El siguiente roba 2 y pierde el turno.',
+  wild:'Se juega en cualquier momento y eliges el color.',wild4:'Eliges color y el siguiente roba 4. Quien tenga otro +4 o un +2 puede sumarlo y pasar el combo.',
+  wheel:'Comodín. Eliges color y número y se revela una carta. Solo color o solo número: te quedas únicamente con esa carta. Color y número: descartas todo y el siguiente roba tantas como tenga. Si fallas, robas el número de la carta (especiales: 2).',
+  cat:'Comodín. Si otro jugador gana mientras la tienes, le da una carta extra y el juego continúa.',burst:'Eliges color y tiras todas tus cartas de ese color, pero pierdes tu siguiente turno.',
+  poison:'Eliges color. El siguiente jugador roba 2 al empezar cada turno hasta que el color cambie.',mirror:'Úsalo cuando te lancen un +2, un +4 o el Veneno: el efecto vuelve contra quien lo lanzó.'};
+let LP=null,PKT=0;
+function peekHide(){const was=!$('peek').hidden||(LP&&LP.on);if(LP)clearTimeout(LP.t);LP=null;clearTimeout(PKT);$('peek').hidden=true;if(was){NC=true;setTimeout(()=>{NC=false;},120);}}
+$('hand').addEventListener('contextmenu',e=>e.preventDefault());
+$('hand').addEventListener('pointerdown',e=>{
+  if(e.button>0||!ST)return;const b=e.target.closest('.card');if(!b)return;
+  const card=ST.hand.find(c=>c.id===+b.dataset.id);if(!card||!EFX[card.v])return;
+  peekHide();const lp=LP={id:e.pointerId,x:e.clientX,y:e.clientY,on:false,t:0};
+  lp.t=setTimeout(()=>{if(LP!==lp||(DR&&DR.on))return;lp.on=true;DR=null;
+    $('peek').innerHTML=`<div class="card k-${key(card)}"></div><h3>${label(card)}</h3><p>${EFX[card.v]}</p>`;$('peek').hidden=false;clearTimeout(PKT);PKT=setTimeout(peekHide,10000);},420);
+});
+window.addEventListener('pointermove',e=>{if(LP&&e.pointerId===LP.id&&!LP.on&&Math.hypot(e.clientX-LP.x,e.clientY-LP.y)>10){clearTimeout(LP.t);LP=null;}});
+['pointerup','pointercancel','touchend','touchcancel','mouseup','dragend','blur','scroll'].forEach(ev=>window.addEventListener(ev,()=>{if(LP||!$('peek').hidden)peekHide();},true));

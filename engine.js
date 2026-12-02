@@ -34,7 +34,7 @@ function buildLegend() {
 
 function newRoom(code) {
   return { code, players: [], phase: 'lobby', target: 200, round: 0, deck: [], discard: [], cur: 0, dir: 1,
-    color: null, drawnId: null, pending: null, soul: null, poison: null, legend: [], cast: null, msg: '', toast: null, result: null, notify() {} };
+    color: null, drawnId: null, pending: null, soul: null, poison: null, legend: [], cast: null, flip: null, msg: '', toast: null, result: null, notify() {} };
 }
 const N = r => r.players.length;
 const idx = (r, pid) => r.players.findIndex(p => p.id === pid);
@@ -73,7 +73,7 @@ function openSoul(r, i) {
 
 /* ---- Partida ---- */
 function startRound(r) {
-  r.round++; r.phase = 'play'; r.dir = 1; r.drawnId = null; r.pending = null; r.poison = null; r.cast = null; r.result = null; clearSoul(r);
+  r.round++; r.phase = 'play'; r.dir = 1; r.drawnId = null; r.pending = null; r.poison = null; r.cast = null; r.flip = null; r.result = null; clearSoul(r);
   r.deck = shuffle(buildDeck()); r.discard = [];
   r.players.forEach(p => { p.hand = []; p.called = false; });
   for (let i = 0; i < 7; i++) r.players.forEach(p => p.hand.push(r.deck.pop()));
@@ -146,9 +146,9 @@ function wheelDraw(r) {
     if (!r.deck.length) reshuffle(r);
     const c = r.deck.pop(); if (!c) break;
     if (c.c === 'wild') { skipped.push(c); r.deck.splice(Math.floor(Math.random() * (r.deck.length + 1)), 0, c); continue; }
-    return c;
+    return { skipped, card: c };
   }
-  return null;
+  return { skipped, card: null };
 }
 const CASTS = {
   poison: 'El siguiente jugador roba 2 y, mientras el color no cambie, vuelve a robar 2 al empezar cada turno.',
@@ -192,24 +192,22 @@ function play(r, pid, id, color, num) {
       oneCard(r, i); r.cur = nx(r, i); break;
     }
     case 'wheel': {
-      const c = wheelDraw(r);
+      const { skipped, card: c } = wheelDraw(r);
       if (c) {
         p.hand.push(c);
         const cm = c.c === color, nm = isNum(c) && +c.v === num, nf = isNum(c) ? +c.v : 2;
-        const bet = `Apostó ${NAMES[color]} y ${num}. Salió ${label(c)}.`;
+        r.flip = { id: ++uid, by: p.name, color, num, list: [...skipped, c].map(x => ({ c: x.c, v: x.v })), nf, res: cm && nm ? 'both' : cm ? 'color' : nm ? 'num' : 'miss' };
         if (cm && nm) {
           const vi = nx(r, i), k = r.players[vi].hand.length; give(r, vi, k);
           p.hand.length = 0; toast(r, '¡Color y número!');
-          cast(r, p.name, c, `${bet} ¡Color y número! Descarta todo y ${r.players[vi].name} roba ${k}.`);
           r.msg += ` ¡Color y número! ${r.players[vi].name} roba ${k} cartas.`;
           if (!endRound(r, i)) enter(r); return null;
         } else if (cm || nm) {
           p.hand = [c]; toast(r, cm ? '¡Color!' : '¡Número!');
-          cast(r, p.name, c, `${bet} ¡Acierta ${cm ? 'el color' : 'el número'}! Se queda solo con esa carta.`);
           r.msg += ` ¡Acierta ${cm ? 'el color' : 'el número'}! Se queda con una sola carta.`;
         } else {
           give(r, i, nf); toast(r, '¡Fallo!');
-          cast(r, p.name, c, `${bet} Fallo: roba ${nf}.`); r.msg += ` Falla y roba ${nf} cartas.`;
+          r.msg += ` Falla y roba ${nf} cartas.`;
         }
         oneCard(r, i);
       }
@@ -306,7 +304,7 @@ function view(r, pid) {
     deck: r.deck.length, discard: r.discard.slice(-4), color: r.color, dir: r.dir, cur: rel(r.cur),
     drawnId: myTurn ? r.drawnId : null, pending: r.pending ? r.pending.total : 0,
     legend: r.legend.length, canTake: r.phase === 'play' && p0.hand.length === 1 && p0.called && !p0.hand.some(isLegend) && r.legend.length > 0,
-    canMirror: !!(myTurn && r.pending && p0.hand.some(isMirror)), cast: r.cast,
+    canMirror: !!(myTurn && r.pending && p0.hand.some(isMirror)), cast: r.cast, flip: r.flip,
     soul: r.soul ? rel(r.soul.idx) : null, msg: r.msg, toast: r.toast, result: r.result && { ...r.result, mine: r.result.wi === me },
   };
 }
