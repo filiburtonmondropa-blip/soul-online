@@ -1,0 +1,97 @@
+/* Cliente de Soul online: solo dibuja el estado que manda el servidor */
+const SUITS=['red','yellow','green','blue'],COLOR_ES={red:'Rojo',blue:'Azul',green:'Verde',yellow:'Amarillo'};
+const VAL={skip:'Salto',reverse:'Reversa',draw2:'+2',wild:'Comodín',wild4:'Comodín +4'};
+const key=c=>c.c==='wild'?c.v:`${c.c}_${c.v}`;
+const label=c=>c.c==='wild'?VAL[c.v]:`${VAL[c.v]||c.v} ${COLOR_ES[c.c].toLowerCase()}`;
+const rot=c=>((c.id*37)%14)-7;
+const sfx=(n,a)=>{try{SFX[n](a);}catch(e){}};
+const sock=io();let ST=null,ME=null,PK=null,seen=new Set(),lastToast=0,lastTop=null,lastRound=0;
+try{ME=JSON.parse(sessionStorage.getItem('soul-me'));}catch(e){}
+const err=r=>{if(r&&r.error)$('msg').textContent=r.error;};
+function showPanel(h,k){$('panel').innerHTML=h;$('overlay').hidden=false;PK=k;}
+function hidePanel(){$('overlay').hidden=true;PK=null;}
+function toast(t){if(/Soul/i.test(t))sfx('soul');else if(/Atrapad/i.test(t))sfx('buzz');const e=$('toast');e.textContent=t;e.classList.remove('show');void e.offsetWidth;e.classList.add('show');}
+
+function home(e){
+  showPanel(`<h1 class="logo">Soul</h1><p class="tag">Online</p>
+  <div class="label">Tu nombre</div><input class="inp" id="nm" maxlength="14" value="${localStorage.getItem('soul-name')||''}">
+  <div class="row"><button class="btn" id="cr">Crear sala</button></div>
+  <div class="label">o entra con un código</div><input class="inp" id="cd" maxlength="4" placeholder="ABCD">
+  <div class="row"><button class="btn alt" id="jn">Unirme</button></div><p style="margin-top:12px;color:#ff9a86">${e||''}</p>`,'home');
+  const go=(ev,extra)=>{const name=$('nm').value.trim();if(!name)return home('Escribe tu nombre.');
+    localStorage.setItem('soul-name',name);
+    sock.emit(ev,{name,...extra},r=>{if(r.error)return home(r.error);ME={code:r.code,token:r.token};sessionStorage.setItem('soul-me',JSON.stringify(ME));});};
+  $('cr').onclick=()=>go('create');
+  $('jn').onclick=()=>go('join',{code:$('cd').value});
+}
+function lobby(s){
+  const seg=s.host?`<div class="label">Partida a</div><div class="seg">${[[1,'Ronda única'],[200,'200 pts'],[500,'500 pts']].map(o=>`<button data-t="${o[0]}" aria-pressed="${o[0]===s.target}">${o[1]}</button>`).join('')}</div>`:`<p>Partida a ${s.target===1?'una ronda':s.target+' puntos'}</p>`;
+  showPanel(`<h2>Sala ${s.code}</h2><p>Comparte este código con tus amigos.</p>
+  <table class="score">${s.players.map((p,i)=>`<tr><td>${p.name}${i===0?' (tú)':''}</td></tr>`).join('')}</table>${seg}
+  <div class="row">${s.host?`<button class="btn" id="go" ${s.players.length<2?'disabled style="opacity:.5"':''}>Empezar</button>`:'<p>Esperando al anfitrión…</p>'}<button class="btn alt" id="lv">Salir</button></div>`,'lobby');
+  document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>sock.emit('opts',{target:+b.dataset.t}));
+  if(s.host)$('go').onclick=()=>sock.emit('start',{},err);
+  $('lv').onclick=leave;
+}
+function leave(){sock.emit('leave');sessionStorage.removeItem('soul-me');location.reload();}
+function result(s){
+  const R=s.result,mine=R.mine;
+  const title=R.over?(mine?'¡Ganaste la partida!':`${R.winner} gana la partida`):(mine?'¡Ganaste la ronda!':`${R.winner} gana la ronda`);
+  showPanel(`<h2>${title}</h2><p>${mine?'Sumas':R.winner+' suma'} ${R.pts} puntos.</p>
+  <table class="score"><tr><th>Jugador</th><th>Cartas</th><th>Puntos</th></tr>${R.rows.map(p=>`<tr class="${p.name===R.winner?'win':''}"><td>${p.name}</td><td>${p.count}</td><td>${p.score}</td></tr>`).join('')}</table>
+  <div class="row">${s.host?`<button class="btn" id="nx">${R.over?'Nueva partida':'Siguiente ronda'}</button>`:'<p>Esperando al anfitrión…</p>'}</div>`,'result');
+  if(s.host)$('nx').onclick=()=>sock.emit('next',{},err);
+  if(lastRound!==s.round){lastRound=s.round;sfx(mine?'win':'lose');}
+}
+function pickColor(cb){
+  showPanel(`<h2>Elige un color</h2><div class="picks">${SUITS.map(c=>`<button class="pick" data-c="${c}" style="--pc:var(--c-${c})">${COLOR_ES[c]}</button>`).join('')}</div>`,'color');
+  document.querySelectorAll('.pick').forEach(b=>b.onclick=()=>{sfx('pick');hidePanel();cb(b.dataset.c);});
+}
+
+function render(){
+  const s=ST;if(!s)return;
+  if(s.phase==='lobby')return lobby(s);
+  if(s.phase==='between')result(s);else if(PK==='lobby'||PK==='result'||PK==='home')hidePanel();
+  $('opps').innerHTML=s.players.slice(1).map((p,k)=>{const i=k+1;
+    return `<div class="opp ${s.cur===i&&s.phase==='play'?'active':''}" style="${p.online?'':'opacity:.45'}"><span class="oname">${p.name}</span>
+    <div class="ofan">${'<i class="mini k-back"></i>'.repeat(Math.min(p.count,6))}</div><span class="ocount">${p.count}</span></div>`;}).join('');
+  const myTurn=s.cur===0&&s.phase==='play';
+  const d=$('deck');d.className='pile'+(myTurn&&!s.pending&&!s.drawnId&&!s.playable.length?' pulse':'');
+  d.innerHTML=`<div class="card k-back"></div><div class="card k-back"></div><div class="card k-back"></div><span class="dcount">${s.deck}</span>`;
+  const top=s.discard[s.discard.length-1],isNew=top&&top.id!==lastTop;
+  $('discard').innerHTML=s.discard.map((c,i)=>`<div class="card k-${key(c)} ${i===s.discard.length-1&&isNew?'drop':''}" style="transform:rotate(${rot(c)}deg)"></div>`).join('');
+  if(top&&isNew){if(lastTop)sfx('play',top);lastTop=top.id;}
+  const gv={red:'var(--c-red)',blue:'var(--c-blue)',green:'var(--c-green)',yellow:'var(--c-yellow)'}[s.color]||'#555';
+  $('status').innerHTML=`<span class="gem" style="--g:${gv}"></span><span class="gemname">${s.color?COLOR_ES[s.color]:''}</span><span class="dir ${s.dir<0?'ccw':''}">${s.dir>0?'↻':'↺'}</span>`;
+  const H=$('hand');H.className=myTurn?'live':'';
+  H.innerHTML=s.hand.map((c,i)=>`<button class="card k-${key(c)} ${seen.has(c.id)?'':'new'} ${myTurn?(s.playable.includes(c.id)?'ok':'no'):''}" data-id="${c.id}" style="--i:${i}" aria-label="${label(c)}"></button>`).join('');
+  s.hand.forEach(c=>seen.add(c.id));
+  const f=H.firstElementChild,cw=f?f.offsetWidth:60,n=s.hand.length,W=$('handWrap').clientWidth-32;
+  let step=n>1?(W-cw)/(n-1):cw;step=Math.max(Math.min(step,cw*1.06),cw*.32);H.style.setProperty('--ov',(step-cw)+'px');
+  const pb=$('passBtn');pb.hidden=!(myTurn&&(s.pending||s.drawnId));pb.textContent=s.pending?`Robar ${s.pending}`:'Pasar';
+  const sb=$('soulBtn');sb.className='btn';
+  if(s.soul>0){sb.classList.add('catch');sb.textContent='¡Atrapar!';}else{sb.textContent='¡Soul!';if(s.soul===0)sb.classList.add('urge');}
+  const me=s.players[0],cur=s.players[s.cur];
+  $('msg').textContent=s.msg+(myTurn&&!s.msg.includes('Tu turno')?' — Tu turno.':!myTurn&&s.phase==='play'?` — Turno de ${cur.name}.`:'');
+  if(s.toast&&s.toast.id!==lastToast){lastToast=s.toast.id;toast(s.toast.text);}
+}
+
+$('hand').addEventListener('click',e=>{
+  const b=e.target.closest('.card');if(!b||!ST)return;
+  const id=+b.dataset.id,c=ST.hand.find(x=>x.id===id);
+  if(!ST.playable.includes(id)){b.classList.remove('shake');void b.offsetWidth;b.classList.add('shake');sfx('deny');return;}
+  if(c.c==='wild')pickColor(col=>sock.emit('play',{id,color:col},err));else sock.emit('play',{id},err);
+});
+$('deck').addEventListener('click',()=>sock.emit('draw',{},err));
+$('passBtn').addEventListener('click',()=>sock.emit(ST.pending?'take':'pass',{},err));
+$('soulBtn').addEventListener('click',()=>sock.emit('soul',{},err));
+$('menuBtn').addEventListener('click',()=>{
+  if(!ST||ST.phase==='lobby'||!$('overlay').hidden)return;
+  showPanel(`<h2>Sala ${ST.code}</h2><table class="score"><tr><th>Jugador</th><th>Cartas</th><th>Puntos</th></tr>${ST.players.map(p=>`<tr><td>${p.name}${p.online?'':' (sin conexión)'}</td><td>${p.count}</td><td>${p.score}</td></tr>`).join('')}</table>
+  <div class="label">Sonido</div>${SOUNDROW}<div class="row"><button class="btn" id="rs">Continuar</button><button class="btn alt" id="lv">Salir</button></div>`,'menu');
+  bindSound();$('rs').onclick=hidePanel;$('lv').onclick=leave;
+});
+sock.on('state',s=>{ST=s;render();});
+sock.on('connect',()=>{if(ME)sock.emit('rejoin',ME,r=>{if(r.error){ME=null;sessionStorage.removeItem('soul-me');home(r.error);}});else home();});
+$('musicBtn').classList.toggle('off',!AU.musicOn);
+window.addEventListener('resize',()=>{if(ST&&ST.phase==='play')render();});
