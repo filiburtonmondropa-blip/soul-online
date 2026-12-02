@@ -65,18 +65,40 @@ function drawHand(list,s,myTurn){
   let step=n>1?(W-cw)/(n-1):cw;step=Math.max(Math.min(step,cw*1.06),cw*.32);H.style.setProperty('--ov',(step-cw)+'px');
 }
 const idle=()=>$('cast').hidden&&$('flip').hidden&&!BURSTING;
-function whenIdle(fn){clearTimeout(RT);let n=0;(function w(){if(idle()||n++>30)fn();else RT=setTimeout(w,250);})();}
+function whenIdle(fn){clearTimeout(RT);let n=0;(function w(){if(idle())fn();else if(n++>24){forceClear();fn();}else RT=setTimeout(w,250);})();}
+const cssv=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim()||'#f3d58e';
+function forceClear(){['cast','flip','peek'].forEach(i=>{$(i).hidden=true;});document.querySelectorAll('.card.ghost,.fx').forEach(e=>e.remove());BURSTING=false;}
 async function runBurst(b){
-  const wt=ms=>new Promise(r=>setTimeout(r,ms)),s0=ST;
+  const wt=ms=>new Promise(r=>setTimeout(r,ms)),s0=ST,col=cssv('--c-'+b.color);
+  const D=$('discard'),dr=D.getBoundingClientRect(),tx=dr.left+dr.width/2,ty=dr.top+dr.height/2;
+  const tw=(D.firstElementChild?D.firstElementChild.getBoundingClientRect().width:0)||dr.width;
+  const n=b.cards.length,gap=Math.min(260,1800/Math.max(n,1)),shown=s0.discard.slice(0,Math.max(0,s0.discard.length-n));
+  let fr=null;
+  if(!b.mine){const i=s0.players.findIndex((p,k)=>k>0&&p.name===b.by),el=i>0&&$('opps').children[i-1];if(el)fr=el.getBoundingClientRect();}
+  const ring=(sz,ms)=>{const g=document.createElement('div');g.className='fx';
+    g.style.cssText=`position:fixed;left:${tx-sz/2}px;top:${ty-sz/2}px;width:${sz}px;height:${sz}px;border-radius:50%;border:3px solid ${col};box-shadow:0 0 26px ${col},inset 0 0 18px ${col};pointer-events:none;z-index:84`;
+    document.body.appendChild(g);g.animate([{transform:'scale(.3)',opacity:.95},{transform:'scale(1.9)',opacity:0}],{duration:ms,easing:'ease-out'}).onfinish=()=>g.remove();};
   try{
-    const prev=s0.discard.slice(0,Math.max(0,s0.discard.length-b.cards.length));
-    for(let k=0;k<b.cards.length;k++){
-      const pile=[...prev,...b.cards.slice(0,k+1)].slice(-4);
-      $('discard').innerHTML=pile.map((c,i)=>`<div class="card k-${key(c)} ${i===pile.length-1?'drop':''}" style="transform:rotate(${rot(c)}deg)"></div>`).join('');
-      if(b.mine)drawHand([...b.cards.slice(k+1),...s0.hand],{playable:[]},false);
-      sfx('card');await wt(300);
-    }
-  }finally{BURSTING=false;if(ST)render();}
+    await Promise.all(b.cards.map((c,k)=>new Promise(res=>setTimeout(()=>{
+      const hc=b.mine&&document.querySelector(`#hand [data-id="${c.id}"]`);let r;
+      if(hc){r=hc.getBoundingClientRect();hc.style.visibility='hidden';}
+      else{const q=fr||{left:tx-40,top:-90,width:60,height:0};r={left:q.left+q.width/2-22,top:q.top+q.height/2-30,width:44};}
+      const w=r.width,h=w*400/272,f=document.createElement('div');
+      f.className='card fx k-'+key(c);
+      f.style.cssText=`position:fixed;left:${r.left}px;top:${r.top}px;width:${w}px;margin:0;z-index:85;pointer-events:none;box-shadow:0 0 0 2px ${col},0 0 20px 6px ${col}`;
+      document.body.appendChild(f);
+      const dx=tx-(r.left+w/2),dy=ty-(r.top+h/2),sw=(k%2?1:-1)*(28+k*5);
+      f.animate([{transform:'translate(0,0) rotate(0deg) scale(1)'},
+        {transform:`translate(${dx*.35+sw}px,${dy*.35-70}px) rotate(${sw*1.4}deg) scale(1.18)`,offset:.45},
+        {transform:`translate(${dx}px,${dy}px) rotate(${rot(c)}deg) scale(${(tw/w).toFixed(2)})`}],{duration:560,easing:'cubic-bezier(.2,.8,.25,1)',fill:'forwards'})
+        .onfinish=()=>{
+          shown.push(c);const pile=shown.slice(-4);
+          D.innerHTML=pile.map(x=>`<div class="card k-${key(x)}" style="transform:rotate(${rot(x)}deg)"></div>`).join('');
+          f.remove();ring(120,520);D.animate([{transform:'scale(1)'},{transform:'scale(1.08)'},{transform:'scale(1)'}],{duration:200});res();};
+      sfx('card');
+    },k*gap))));
+    ring(190,700);await wt(450);
+  }finally{document.querySelectorAll('.fx').forEach(e=>e.remove());BURSTING=false;if(ST)render();}
 }
 function render(){
   const s=ST;if(!s)return;
