@@ -1,11 +1,11 @@
 /* Cliente de Soul online: solo dibuja el estado que manda el servidor */
 const SUITS=['red','yellow','green','blue'],COLOR_ES={red:'Rojo',blue:'Azul',green:'Verde',yellow:'Amarillo'};
-const VAL={skip:'Salto',reverse:'Reversa',draw2:'+2',wild:'Comodín',wild4:'Comodín +4'};
-const key=c=>c.c==='wild'?c.v:`${c.c}_${c.v}`;
-const label=c=>c.c==='wild'?VAL[c.v]:`${VAL[c.v]||c.v} ${COLOR_ES[c.c].toLowerCase()}`;
+const VAL={skip:'Salto',reverse:'Reversa',draw2:'+2',wild:'Comodín',wild4:'Comodín +4',mirror:'Caballero del Espejo',poison:'Veneno de Bruja',burst:'Ráfaga de Color',cat:'Rey Gato',wheel:'Ruleta del Loco'};
+const key=c=>(c.c==='wild'||c.c==='mirror')?c.v:`${c.c}_${c.v}`;
+const label=c=>(c.c==='wild'||c.c==='mirror')?VAL[c.v]:`${VAL[c.v]||c.v} ${COLOR_ES[c.c].toLowerCase()}`;
 const rot=c=>((c.id*37)%14)-7;
 const sfx=(n,a)=>{try{SFX[n](a);}catch(e){}};
-const sock=io();let ST=null,ME=null,PK=null,seen=new Set(),lastToast=0,lastTop=null,lastRound=0;
+const sock=io();let ST=null,ME=null,PK=null,seen=new Set(),lastToast=0,lastTop=null,lastRound=0,lastCast=0;
 try{ME=JSON.parse(sessionStorage.getItem('soul-me'));}catch(e){}
 const err=r=>{if(r&&r.error)$('msg').textContent=r.error;};
 function showPanel(h,k){$('panel').innerHTML=h;$('overlay').hidden=false;PK=k;}
@@ -48,16 +48,28 @@ function pickColor(cb){
   document.querySelectorAll('.pick').forEach(b=>b.onclick=()=>{sfx('pick');hidePanel();cb(b.dataset.c);});
 }
 
+function pickNum(cb){
+  showPanel(`<h2>Elige un número</h2><p>Ruleta del Loco: apuesta a un número del 0 al 9.</p><div class="row" style="justify-content:center">${[0,1,2,3,4,5,6,7,8,9].map(n=>`<button class="btn" data-n="${n}" style="min-width:52px">${n}</button>`).join('')}</div>`,'color');
+  document.querySelectorAll('[data-n]').forEach(b=>b.onclick=()=>{sfx('pick');hidePanel();cb(+b.dataset.n);});
+}
+let castT=0;
+function showCast(c){
+  const el=$('cast');el.innerHTML=`<p>${c.by} lanza</p><div class="card k-${key(c.card)}"></div><h3>${label(c.card)}</h3><p>${c.text||''}</p>`;
+  el.hidden=false;sfx('legend');clearTimeout(castT);castT=setTimeout(()=>{el.hidden=true;},2800);
+}
 function render(){
   const s=ST;if(!s)return;
   if(s.phase==='lobby')return lobby(s);
   if(s.phase==='between')result(s);else if(PK==='lobby'||PK==='result'||PK==='home')hidePanel();
   $('opps').innerHTML=s.players.slice(1).map((p,k)=>{const i=k+1;
-    return `<div class="opp ${s.cur===i&&s.phase==='play'?'active':''}" style="${p.online?'':'opacity:.45'}"><span class="oname">${p.name}</span>
-    <div class="ofan">${'<i class="mini k-back"></i>'.repeat(Math.min(p.count,6))}</div><span class="ocount">${p.count}</span></div>`;}).join('');
+    return `<div class="opp ${s.cur===i&&s.phase==='play'?'active':''} ${p.venom?'venom':''}" style="${p.online?'':'opacity:.45'}"><span class="oname">${p.name}</span>
+    <div class="ofan">${'<i class="mini k-back"></i>'.repeat(Math.max(0,Math.min(p.count,6)-(p.leg?1:0)))}${p.leg?'<i class="mini k-legend leg"></i>':''}</div><span class="ocount">${p.count}</span>${p.venom?'<span class="venomtag vb">☠ Veneno</span>':''}</div>`;}).join('');
   const myTurn=s.cur===0&&s.phase==='play';
   const d=$('deck');d.className='pile'+(myTurn&&!s.pending&&!s.drawnId&&!s.playable.length?' pulse':'');
   d.innerHTML=`<div class="card k-back"></div><div class="card k-back"></div><div class="card k-back"></div><span class="dcount">${s.deck}</span>`;
+  const L=$('legend');L.className='pile'+(s.legend?'':' empty')+(s.canTake?' pulse':'');
+  L.innerHTML=`<div class="card k-legend"></div><div class="card k-legend"></div><span class="dcount">${s.legend}</span>`;
+  $('myVenom').hidden=!s.players[0].venom;
   const top=s.discard[s.discard.length-1],isNew=top&&top.id!==lastTop;
   $('discard').innerHTML=s.discard.map((c,i)=>`<div class="card k-${key(c)} ${i===s.discard.length-1&&isNew?'drop':''}" style="transform:rotate(${rot(c)}deg)"></div>`).join('');
   if(top&&isNew){if(lastTop)sfx('play',top);lastTop=top.id;}
@@ -69,26 +81,32 @@ function render(){
   const f=H.firstElementChild,cw=f?f.offsetWidth:60,n=s.hand.length,W=$('handWrap').clientWidth-32;
   let step=n>1?(W-cw)/(n-1):cw;step=Math.max(Math.min(step,cw*1.06),cw*.32);H.style.setProperty('--ov',(step-cw)+'px');
   const pb=$('passBtn');pb.hidden=!(myTurn&&(s.pending||s.drawnId));pb.textContent=s.pending?`Robar ${s.pending}`:'Pasar';
+  let mb=$('mirBtn');if(!mb){mb=document.createElement('button');mb.id='mirBtn';mb.className='btn';mb.textContent='Espejo';mb.onclick=()=>sock.emit('mirror',{},err);$('bar').insertBefore(mb,$('soulBtn'));}
+  mb.hidden=!s.canMirror;
   const sb=$('soulBtn');sb.className='btn';
   if(s.soul>0){sb.classList.add('catch');sb.textContent='¡Atrapar!';}else{sb.textContent='¡Soul!';if(s.soul===0)sb.classList.add('urge');}
   const me=s.players[0],cur=s.players[s.cur];
   $('msg').textContent=s.msg+(myTurn&&!s.msg.includes('Tu turno')?' — Tu turno.':!myTurn&&s.phase==='play'?` — Turno de ${cur.name}.`:'');
+  if(s.cast&&s.cast.id!==lastCast){lastCast=s.cast.id;showCast(s.cast);}
   if(s.toast&&s.toast.id!==lastToast){lastToast=s.toast.id;toast(s.toast.text);}
 }
 
 $('hand').addEventListener('click',e=>{
   const b=e.target.closest('.card');if(!b||!ST)return;
   const id=+b.dataset.id,c=ST.hand.find(x=>x.id===id);
+  if(c.c==='mirror'){$('msg').textContent='El Caballero del Espejo solo responde cuando te lanzan un +2, un +4 o el Veneno.';return;}
   if(!ST.playable.includes(id)){b.classList.remove('shake');void b.offsetWidth;b.classList.add('shake');sfx('deny');return;}
-  if(c.c==='wild')pickColor(col=>sock.emit('play',{id,color:col},err));else sock.emit('play',{id},err);
+  if(c.v==='wheel')pickColor(col=>pickNum(num=>sock.emit('play',{id,color:col,num},err)));
+  else if(c.c==='wild')pickColor(col=>sock.emit('play',{id,color:col},err));else sock.emit('play',{id},err);
 });
+$('legend').addEventListener('click',()=>{if(ST&&ST.canTake)sock.emit('legend',{},err);else $('msg').textContent=ST&&ST.legend?'Pila legendaria: canta ¡Soul! con una sola carta y toca aquí para tomar una.':'Ya no quedan cartas legendarias.';});
 $('deck').addEventListener('click',()=>sock.emit('draw',{},err));
 $('passBtn').addEventListener('click',()=>sock.emit(ST.pending?'take':'pass',{},err));
 $('soulBtn').addEventListener('click',()=>sock.emit('soul',{},err));
 $('menuBtn').addEventListener('click',()=>{
   if(!ST||ST.phase==='lobby'||!$('overlay').hidden)return;
   showPanel(`<h2>Sala ${ST.code}</h2><table class="score"><tr><th>Jugador</th><th>Cartas</th><th>Puntos</th></tr>${ST.players.map(p=>`<tr><td>${p.name}${p.online?'':' (sin conexión)'}</td><td>${p.count}</td><td>${p.score}</td></tr>`).join('')}</table>
-  <div class="label">Sonido</div>${SOUNDROW}<div class="row"><button class="btn" id="rs">Continuar</button><button class="btn alt" id="lv">Salir</button></div>`,'menu');
+  <div class="label">Legendarias</div><ol class="rules"><li><b>Espejo.</b> Devuelve un +2, +4 o veneno a quien lo lanzó.</li><li><b>Veneno.</b> El siguiente roba 2 cada turno mientras el color no cambie.</li><li><b>Ráfaga.</b> Tiras todas tus cartas del color elegido y pierdes un turno.</li><li><b>Rey Gato.</b> Si otro gana, le da 1 carta extra y sigue la partida.</li><li><b>Ruleta.</b> Apuestas color y número a una carta del mazo.</li></ol><div class="label">Sonido</div>${SOUNDROW}<div class="row"><button class="btn" id="rs">Continuar</button><button class="btn alt" id="lv">Salir</button></div>`,'menu');
   bindSound();$('rs').onclick=hidePanel;$('lv').onclick=leave;
 });
 sock.on('state',s=>{ST=s;render();});

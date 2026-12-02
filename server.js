@@ -21,7 +21,7 @@ const rooms = new Map();
 
 function push(r) {
   for (const p of r.players) if (p.sid) io.to(p.sid).emit('state', E.view(r, p.id));
-  r.toast = null; E.watch(r);
+  r.toast = null; r.cast = null; E.watch(r);
 }
 function code() {
   const L = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -60,11 +60,13 @@ io.on('connection', sock => {
   act('start', (r, pid) => E.start(r, pid));
   act('next', (r, pid) => E.start(r, pid));
   act('opts', (r, pid, d) => { if (r.phase === 'lobby' && E.idx(r, pid) === 0 && [1, 200, 500].includes(d.target)) r.target = d.target; return null; });
-  act('play', (r, pid, d) => E.play(r, pid, d.id, d.color));
+  act('play', (r, pid, d) => E.play(r, pid, d.id, d.color, d.num));
   act('draw', (r, pid) => E.drawAct(r, pid));
   act('pass', (r, pid) => E.passAct(r, pid));
   act('take', (r, pid) => E.take(r, pid));
   act('soul', (r, pid) => E.soulAct(r, pid));
+  act('mirror', (r, pid) => E.mirrorAct(r, pid));
+  act('legend', (r, pid) => E.legendAct(r, pid));
   sock.on('leave', () => { const r = rooms.get(sock.data && sock.data.code); if (r) drop(r, sock.data.pid, true); });
   sock.on('disconnect', () => { const r = rooms.get(sock.data && sock.data.code); if (r) drop(r, sock.data.pid, false); });
 });
